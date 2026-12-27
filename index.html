@@ -95,6 +95,7 @@
       <div class="bars" id="bars"></div>
       <div class="verdict" id="verdict"></div>
       <div class="small" id="tradeoff" style="margin-top:4px;line-height:1.75"></div>
+      <div class="small" id="concession" style="margin-top:2px;line-height:1.75;color:#a7f3d0"></div>
       <img class="mapimg" id="mapimg" alt="公平点地图">
       <div class="nums" id="nums"></div>
     </div>
@@ -139,11 +140,11 @@
         ② <b>找候选去处</b>：取所有人坐标的<b>质心</b>，用 <b>POI 周边搜索</b>（/v3/place/around）按类型码分别找 2 公里内的<b>咖啡厅、公园、餐厅、商场</b>；每类取最近 2 个、过滤住宅类，去重后最多 8 个候选去处。<br>
         ③ <b>加上几何中点基线</b>：把「所有人坐标的算术平均位置」也当作第 9 个候选来算路，但只作基线、不参与评选——用数字看看「直线中点」到底公不公平。<br>
         ④ <b>分别算路</b>：对 9 个候选 × 每个人，用 <b>路径规划</b>（/v3/direction）取真实通行时间（秒）。<br>
-        ⑤ <b>公平度</b> = 100 × (1 − (最慢 − 最快) ⁄ 最慢)，用<b>秒级</b>的 duration 计算后再取整（耗时条显示的是四舍五入后的分钟，所以用显示分钟回算可能差 1 分，例如 19.1 / 18.9 分钟都显示 19 分钟、公平度 99）。<br>
+        ⑤ <b>公平度 = 100 × (1 − 变异系数 CV)</b>，其中 CV = σ ⁄ μ（所有人耗时的标准差 ÷ 均值）。每个参与者的耗时都影响分数，不会忽略中间人；所有人的耗时完全相等 = 100（例如 10/20/30 得 59、10/29/30 得 60，不再同分）。用<b>秒级</b> duration 计算后再取整（耗时条显示四舍五入后的分钟，用显示分钟回算可能差 1 分）。允许权重 wᵢ 时用 wᵢ·tᵢ 代入；再给出「让步账单」：冠军下每个人比自己的最快候选多花几分钟。<br>
         ⑥ <b>双门槛（成本 + 最慢者保护）</b>：在 8 个去处里取平均耗时最短者 A_min 与它的最慢耗时 M；只有「平均耗时 ≤ 1.25 × A_min」<b>且</b>「最慢那个人的耗时 ≤ M」的候选才有资格参选；合格者中公平度最高者夺冠（同分取平均耗时更短者）。这样既不会把两个人都送到很远，也不会为了「看起来更公平」而让最慢的人多花时间。<br>
         ⑦ <b>可调偏好</b>：点「谁更赶时间 ×1.5」与「单人通勤上限」，用同一批算路结果实时重排，<b>零新增请求</b>。<br>
         ⑧ <b>帕累托前沿</b>：散点图里，若没有别的候选在「平均耗时更短」与「公平度更高」上同时胜过它，它就落在前沿上——帮你看到公平与省时的取舍。<br>
-        ⑨ 加第三个人同理：公平度看三人的「最慢−最快」。换城市、换地址、换出行方式（驾车/步行）都能算（地址请带城市 / 区县，避免同名地点歧义）；纯前端直接调用高德，无需后端。调用次数 = 通过 REST 的请求次数（含重试，不含浏览器加载静态地图图片）。
+        ⑨ 加第三个人同理：CV 公式对任意 n 人都成立，第三人的耗时同样影响公平度与「让步账单」。换城市、换地址、换出行方式（驾车/步行）都能算（地址请带城市 / 区县，避免同名地点歧义）；纯前端直接调用高德，无需后端。调用次数 = 通过 REST 的请求次数（含重试，不含浏览器加载静态地图图片）。
         </div>
       </details>
       <div class="row" style="margin-top:10px"><button class="ghost" id="share">🔗 复制这个结果的链接</button><button class="ghost" id="print">🖨 打印 / 存 PDF</button></div>
@@ -279,8 +280,10 @@ function policyApply(d) {
   for (const c of d.candidates) {
     const sec = c.timesSec;
     const ws = sec.map((t, i) => t * (wts[i] || 1));
-    const wmin = Math.min(...ws), wmax = Math.max(...ws);
-    c.fairness = wmax ? Math.round(100 * (1 - (wmax - wmin) / wmax)) : 100;
+    const wmean = ws.reduce((a, b) => a + b, 0) / ws.length;
+    const wvar = ws.reduce((a, b) => a + (b - wmean) * (b - wmean), 0) / ws.length;
+    // 公平度 = 100 × (1 − 变异系数 CV)：每个参与者的耗时都影响分数（中间人也算），完全相等 = 100
+    c.fairness = wmean ? Math.max(0, Math.min(100, Math.round(100 * (1 - Math.sqrt(wvar) / wmean)))) : 100;
     c.avgSec = sec.reduce((a, b) => a + b, 0) / sec.length;
     c.avgMin = Math.round(c.avgSec / 60);
     c.maxSec = Math.max(...sec);
@@ -331,6 +334,9 @@ function policyApply(d) {
     tr = '对照：若只求平均通勤最短 →「' + fastest.name + '」平均 ' + fastest.avgMin + ' 分钟、最慢的人 ' + fastest.maxMin + ' 分钟、公平度 ' + fastest.fairness + '；FairSpot 冠军「' + w.name + '」' + (dm >= 0.05 ? '平均多 ' + dm.toFixed(1) + ' 分钟' : '平均基本不变') + '，最慢的人' + (ds > 0.05 ? '少 ' + ds.toFixed(1) + ' 分钟' : '没有多花一分钟') + '（只要 ' + w.maxMin + ' 分钟），公平度' + (df >= 0 ? ' +' + df : ' ' + df) + '。';
   }
   d.fastest = fastest; d.tradeoffText = tr;
+  // 让步账单：冠军下，每个人比「自己单独选最快」多花几分钟（只基于已算出的耗时，不新增请求）
+  const bestSec = d.people.map((p, i) => Math.min(...venues.map((c) => c.timesSec[i])));
+  d.concessionText = '让步账单（冠军 vs 各自单独选最快）：' + d.people.map((p, i) => lab(i) + ' 多 ' + Math.max(0, Math.round((w.timesSec[i] - bestSec[i]) / 60)) + ' 分钟（自己最快 ' + Math.round(bestSec[i] / 60) + ' 分钟）').join('；') + '。';
   const notes = [];
   if (d.weightsUsed.some((x) => x !== 1)) notes.push('已按权重 ' + d.weightsUsed.join(' / ') + ' 计算加权公平度（耗时条仍是真实分钟）。');
   if (d.maxLimit > 0) notes.push('单人通勤上限：' + d.maxLimit + ' 分钟。');
@@ -375,6 +381,7 @@ function render(d) {
   $('bars').innerHTML = d.people.map((p, i) => '<div class="bar"><div class="lab"><span>' + lab(i) + ' → ' + esc(w.name) + '</span><b>' + w.times[i] + ' 分钟</b></div><div class="t"><i style="width:' + Math.max(6, w.times[i] / maxT * 100) + '%;background:' + COLORS[i % 3] + '"></i></div></div>').join('');
   $('verdict').textContent = d.verdict;
   if ($('tradeoff')) $('tradeoff').textContent = d.tradeoffText || '';
+  if ($('concession')) $('concession').textContent = d.concessionText || '';
   const mp = ['key=' + AMAP_KEY, 'location=' + d.centroid.lng.toFixed(6) + ',' + d.centroid.lat.toFixed(6), 'zoom=' + zoomFor(d), 'size=1024*440'];
   const cols = ['0x3B82F6', '0xF472B6', '0xA78BFA'], lets = ['A', 'B', 'C'];
   const markers = d.people.map((p, i) => 'mid,' + cols[i % 3] + ',' + lets[i % 3] + ':' + p.lng + ',' + p.lat).join('|') + '|large,0x10B981,W:' + w.lng + ',' + w.lat;
@@ -412,9 +419,10 @@ function renderScatter(d) {
   let xmin = Math.min(...xs), xmax = Math.max(...xs);
   const xspread = Math.max(1, xmax - xmin);
   xmin -= xspread * 0.10; xmax += xspread * 0.16;
-  let ylo = Math.max(0, Math.floor((Math.min(...ys) - 4) / 10) * 10);
+  let ylo = Math.max(0, Math.floor((Math.min(...ys) - 3) / 5) * 5);
   let yhi = 100;
-  if (yhi - ylo < 25) ylo = Math.max(0, yhi - 25);
+  if (yhi - ylo < 8) ylo = Math.max(0, yhi - 10);
+  if (yhi - ylo > 60) ylo = Math.max(0, Math.floor((Math.min(...ys) - 3) / 10) * 10);
   const X = (v) => pl + (v - xmin) / (xmax - xmin) * pw;
   const Y = (v) => pt + (yhi - v) / (yhi - ylo) * ph;
   let s = '';
@@ -425,7 +433,7 @@ function renderScatter(d) {
   s += '<line x1="' + xl + '" y1="' + pt + '" x2="' + xl + '" y2="' + (pt + ph) + '" stroke="#34d399" stroke-dasharray="4 4" stroke-width="1"/>';
   const cLabRight = xl < pl + pw - 84;
   s += '<text x="' + (xl + (cLabRight ? 4 : -4)) + '" y="' + (pt + 12) + '" fill="#34d399" font-size="10" font-family="sans-serif" text-anchor="' + (cLabRight ? 'start' : 'end') + '">成本上限 ' + d.costLimitMin + ' 分</text>';
-  const ystep = (yhi - ylo) <= 30 ? 10 : 20;
+  const yr = yhi - ylo; const ystep = yr <= 12 ? 2 : (yr <= 30 ? 5 : 10);
   for (let v = ylo; v <= yhi + 0.001; v += ystep) {
     const y = Y(v);
     s += '<line x1="' + pl + '" y1="' + y + '" x2="' + (pl + pw) + '" y2="' + y + '" stroke="#1c2a41" stroke-width="1"/>';
