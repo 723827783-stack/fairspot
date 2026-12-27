@@ -328,7 +328,7 @@ function policyApply(d) {
     tr = '对照：冠军同时也是「平均耗时最短」的去处——最慢的人没有多花一分钟，公平度还更高，公平与省时不必二选一。';
   } else {
     const dm = (w.avgSec - fastest.avgSec) / 60, ds = (fastest.maxSec - w.maxSec) / 60, df = w.fairness - fastest.fairness;
-    tr = '对照：若只求平均通勤最短 →「' + fastest.name + '」平均 ' + fastest.avgMin + ' 分钟、最慢的人 ' + fastest.maxMin + ' 分钟、公平度 ' + fastest.fairness + '；FairSpot 冠军「' + w.name + '」平均' + (dm >= 0.05 ? '多 ' + dm.toFixed(1) + ' ' : '几乎不变（') + '分钟，最慢的人' + (ds > 0.05 ? '少 ' + ds.toFixed(1) + ' 分钟' : '不多花一分钟') + '（只要 ' + w.maxMin + ' 分钟），公平度' + (df >= 0 ? ' +' + df : ' ' + df) + '。';
+    tr = '对照：若只求平均通勤最短 →「' + fastest.name + '」平均 ' + fastest.avgMin + ' 分钟、最慢的人 ' + fastest.maxMin + ' 分钟、公平度 ' + fastest.fairness + '；FairSpot 冠军「' + w.name + '」' + (dm >= 0.05 ? '平均多 ' + dm.toFixed(1) + ' 分钟' : '平均基本不变') + '，最慢的人' + (ds > 0.05 ? '少 ' + ds.toFixed(1) + ' 分钟' : '没有多花一分钟') + '（只要 ' + w.maxMin + ' 分钟），公平度' + (df >= 0 ? ' +' + df : ' ' + df) + '。';
   }
   d.fastest = fastest; d.tradeoffText = tr;
   const notes = [];
