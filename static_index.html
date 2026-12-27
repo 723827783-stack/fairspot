@@ -94,6 +94,7 @@
       </div>
       <div class="bars" id="bars"></div>
       <div class="verdict" id="verdict"></div>
+      <div class="small" id="tradeoff" style="margin-top:4px;line-height:1.75"></div>
       <img class="mapimg" id="mapimg" alt="公平点地图">
       <div class="nums" id="nums"></div>
     </div>
@@ -118,7 +119,7 @@
       <div class="small" id="policyNote" style="margin-top:8px;line-height:1.7"></div>
     </div>
 
-    <div class="card">
+    <div class="card" id="listcard">
       <h3 style="margin:0 0 8px;font-size:16px">📋 候选点排行榜</h3>
       <table class="list" id="list"><thead><tr><th>#</th><th>见面点</th><th>你</th><th>TA</th><th>差</th><th>公平度</th></tr></thead><tbody></tbody></table>
       <div class="small" id="calls" style="margin-top:8px"></div>
@@ -126,23 +127,23 @@
 
     <div class="card" id="scattercard">
       <h3 style="margin:0 0 4px;font-size:16px">📈 公平度 × 平均耗时：为什么是它，不是更近或更远的那个？</h3>
-      <div class="small" style="margin-bottom:6px">纵轴公平度越高越好，横轴平均耗时越短越好。绿色带 = 平均耗时 ≤ 最快去处 × 1.25 的「成本可行区」（有资格参选）；金色阶梯线 = <b>帕累托前沿</b>（没有别的候选在这两点上同时更好）；◆ 金黄色 = 几何中点基线。</div>
+      <div class="small" style="margin-bottom:6px">纵轴公平度越高越好，横轴平均耗时越短越好。绿色带 = 成本门槛（平均耗时 ≤ 最快去处 × 1.25）；还要同时满足「最慢的人 ≤ 最快去处的最慢耗时」（最慢者保护）才算合格参选（绿点）。金色阶梯线 = <b>帕累托前沿</b>；◆ 金黄色 = 几何中点基线。</div>
       <div id="scatter" style="margin-top:8px"></div>
       <div class="small" id="scatterNote" style="margin-top:6px;line-height:1.7"></div>
     </div>
 
-    <div class="card">
+    <div class="card" id="methodcard">
       <details open><summary>它是怎么算出来的？</summary>
         <div class="small" style="margin-top:8px;line-height:1.9">
         ① <b>地理编码</b>：把每个人的地址变成坐标（高德 /v3/geocode/geo）。<br>
         ② <b>找候选去处</b>：取所有人坐标的<b>质心</b>，用 <b>POI 周边搜索</b>（/v3/place/around）按类型码分别找 2 公里内的<b>咖啡厅、公园、餐厅、商场</b>；每类取最近 2 个、过滤住宅类，去重后最多 8 个候选去处。<br>
         ③ <b>加上几何中点基线</b>：把「所有人坐标的算术平均位置」也当作第 9 个候选来算路，但只作基线、不参与评选——用数字看看「直线中点」到底公不公平。<br>
         ④ <b>分别算路</b>：对 9 个候选 × 每个人，用 <b>路径规划</b>（/v3/direction）取真实通行时间（秒）。<br>
-        ⑤ <b>公平度</b> = 100 × (1 − (最慢 − 最快) ⁄ 最慢)。所有人耗时一样 = 100；一人 10 分钟、一人 30 分钟 = 67。<br>
-        ⑥ <b>成本约束</b>：在 8 个去处里取平均耗时最短者，只有平均耗时 ≤ 它 × 1.25 的候选才有资格参选；合格者中公平度最高者夺冠（同分取平均耗时更短者）。这防止「把两个人都送到很远」的假公平。<br>
+        ⑤ <b>公平度</b> = 100 × (1 − (最慢 − 最快) ⁄ 最慢)，用<b>秒级</b>的 duration 计算后再取整（耗时条显示的是四舍五入后的分钟，所以用显示分钟回算可能差 1 分，例如 19.1 / 18.9 分钟都显示 19 分钟、公平度 99）。<br>
+        ⑥ <b>双门槛（成本 + 最慢者保护）</b>：在 8 个去处里取平均耗时最短者 A_min 与它的最慢耗时 M；只有「平均耗时 ≤ 1.25 × A_min」<b>且</b>「最慢那个人的耗时 ≤ M」的候选才有资格参选；合格者中公平度最高者夺冠（同分取平均耗时更短者）。这样既不会把两个人都送到很远，也不会为了「看起来更公平」而让最慢的人多花时间。<br>
         ⑦ <b>可调偏好</b>：点「谁更赶时间 ×1.5」与「单人通勤上限」，用同一批算路结果实时重排，<b>零新增请求</b>。<br>
         ⑧ <b>帕累托前沿</b>：散点图里，若没有别的候选在「平均耗时更短」与「公平度更高」上同时胜过它，它就落在前沿上——帮你看到公平与省时的取舍。<br>
-        ⑨ 加第三个人同理：公平度看三人的「最慢−最快」。换城市、换地址、换出行方式（驾车/步行）都能算；纯前端直接调用高德，无需后端。
+        ⑨ 加第三个人同理：公平度看三人的「最慢−最快」。换城市、换地址、换出行方式（驾车/步行）都能算（地址请带城市 / 区县，避免同名地点歧义）；纯前端直接调用高德，无需后端。调用次数 = 通过 REST 的请求次数（含重试，不含浏览器加载静态地图图片）。
         </div>
       </details>
       <div class="row" style="margin-top:10px"><button class="ghost" id="share">🔗 复制这个结果的链接</button><button class="ghost" id="print">🖨 打印 / 存 PDF</button></div>
@@ -282,7 +283,8 @@ function policyApply(d) {
     c.fairness = wmax ? Math.round(100 * (1 - (wmax - wmin) / wmax)) : 100;
     c.avgSec = sec.reduce((a, b) => a + b, 0) / sec.length;
     c.avgMin = Math.round(c.avgSec / 60);
-    c.maxMin = Math.round(Math.max(...sec) / 60);
+    c.maxSec = Math.max(...sec);
+    c.maxMin = Math.round(c.maxSec / 60);
     c.diffMin = Math.round((Math.max(...sec) - Math.min(...sec)) / 60);
     c.withinLimit = MAXT > 0 ? Math.max(...sec) <= MAXT * 60 + 1e-6 : true;
   }
@@ -291,7 +293,11 @@ function policyApply(d) {
   if (!pool.length) { pool = venues.slice(); limitNote = '没有候选能满足「单人 ≤ ' + MAXT + ' 分钟」，已忽略该上限。'; }
   const minAvgSec = Math.min(...pool.map((c) => c.avgSec));
   const limitSec = minAvgSec * 1.25;
-  for (const c of venues) c.feasible = c.withinLimit && c.avgSec <= limitSec + 1e-6;
+  // 最快的去处（平均耗时最短）作为「只求总时最短」的对照；它的最慢耗时 = maxCap
+  const fastest = pool.slice().sort((a, b) => a.avgSec - b.avgSec || b.fairness - a.fairness)[0];
+  const maxCap = fastest ? fastest.maxSec : Infinity;
+  // 双门槛：① 平均耗时 ≤ 最快 × 1.25；② 最慢的人不比「只求总时最短」的方案更慢（不让公平变成两人都更久）
+  for (const c of venues) c.feasible = c.withinLimit && c.avgSec <= limitSec + 1e-6 && c.maxSec <= maxCap + 1e-6;
   let feasible = venues.filter((c) => c.feasible);
   if (!feasible.length) { feasible = pool.slice(); feasible.forEach((c) => { c.feasible = true; }); }
   feasible.sort((a, b) => b.fairness - a.fairness || a.avgSec - b.avgSec);
@@ -302,6 +308,7 @@ function policyApply(d) {
   d.feasibleCount = feasible.length;
   d.minAvgMin = Math.round(minAvgSec / 60 * 10) / 10;
   d.costLimitMin = Math.round(limitSec / 60 * 10) / 10;
+  d.maxCapMin = Math.round(maxCap / 60 * 10) / 10;
   d.baseline = d.candidates.find((c) => c.baseline) || null;
   d.weightsUsed = wts.slice(0, n);
   d.maxLimit = MAXT;
@@ -315,10 +322,19 @@ function policyApply(d) {
     const delta = w.fairness - mid.fairness;
     v += ' 同场基线「直线中点」：' + midTxt + ' 分钟，公平度 ' + mid.fairness + '；冠军' + (delta > 0 ? '高出 ' + delta + ' 分。' : delta < 0 ? '低了 ' + (-delta) + ' 分（中点是坐标不是场所，不参与评选）。' : '与中点同分。');
   }
+  // 「若只求平均通勤最短」的对照：最慢的人能少花多少、公平度多多少
+  let tr;
+  if (!fastest || fastest === w) {
+    tr = '对照：冠军同时也是「平均耗时最短」的去处——最慢的人没有多花一分钟，公平度还更高，公平与省时不必二选一。';
+  } else {
+    const dm = (w.avgSec - fastest.avgSec) / 60, ds = (fastest.maxSec - w.maxSec) / 60, df = w.fairness - fastest.fairness;
+    tr = '对照：若只求平均通勤最短 →「' + fastest.name + '」平均 ' + fastest.avgMin + ' 分钟、最慢的人 ' + fastest.maxMin + ' 分钟、公平度 ' + fastest.fairness + '；FairSpot 冠军「' + w.name + '」平均' + (dm >= 0.05 ? '多 ' + dm.toFixed(1) + ' ' : '几乎不变（') + '分钟，最慢的人' + (ds > 0.05 ? '少 ' + ds.toFixed(1) + ' 分钟' : '不多花一分钟') + '（只要 ' + w.maxMin + ' 分钟），公平度' + (df >= 0 ? ' +' + df : ' ' + df) + '。';
+  }
+  d.fastest = fastest; d.tradeoffText = tr;
   const notes = [];
   if (d.weightsUsed.some((x) => x !== 1)) notes.push('已按权重 ' + d.weightsUsed.join(' / ') + ' 计算加权公平度（耗时条仍是真实分钟）。');
   if (d.maxLimit > 0) notes.push('单人通勤上限：' + d.maxLimit + ' 分钟。');
-  notes.push('成本约束：平均耗时 ≤ ' + d.costLimitMin + ' 分钟（最快候选 ' + d.minAvgMin + ' × 1.25）的候选有资格参选，共 ' + d.feasibleCount + ' / ' + venues.length + ' 个。');
+  notes.push('双门槛：① 平均耗时 ≤ ' + d.costLimitMin + ' 分钟（最快去处 ' + d.minAvgMin + ' × 1.25）；② 最慢的人 ≤ ' + d.maxCapMin + ' 分钟（不劣于「平均耗时最短」的去处）。两项都满足才有资格参选，共 ' + d.feasibleCount + ' / ' + venues.length + ' 个。');
   if (limitNote) notes.push(limitNote);
   d.policyNote = notes.join(' ');
   d.verdict = v;
@@ -358,6 +374,7 @@ function render(d) {
   const maxT = Math.max(...w.times, 1);
   $('bars').innerHTML = d.people.map((p, i) => '<div class="bar"><div class="lab"><span>' + lab(i) + ' → ' + esc(w.name) + '</span><b>' + w.times[i] + ' 分钟</b></div><div class="t"><i style="width:' + Math.max(6, w.times[i] / maxT * 100) + '%;background:' + COLORS[i % 3] + '"></i></div></div>').join('');
   $('verdict').textContent = d.verdict;
+  if ($('tradeoff')) $('tradeoff').textContent = d.tradeoffText || '';
   const mp = ['key=' + AMAP_KEY, 'location=' + d.centroid.lng.toFixed(6) + ',' + d.centroid.lat.toFixed(6), 'zoom=' + zoomFor(d), 'size=1024*440'];
   const cols = ['0x3B82F6', '0xF472B6', '0xA78BFA'], lets = ['A', 'B', 'C'];
   const markers = d.people.map((p, i) => 'mid,' + cols[i % 3] + ',' + lets[i % 3] + ':' + p.lng + ',' + p.lat).join('|') + '|large,0x10B981,W:' + w.lng + ',' + w.lat;
@@ -451,7 +468,7 @@ function renderScatter(d) {
   }
   s += '</svg>';
   $('scatter').innerHTML = s;
-  $('scatterNote').textContent = d.policyNote + ' 绿点 = 成本可行并参评；空心灰点 = 未达资格（超出成本约束或单人上限）；◆ 金黄 = 几何中点基线。';
+  $('scatterNote').textContent = d.policyNote + ' 绿点 = 满足双门槛并参评；空心灰点 = 未达资格（超出成本门槛 / 最慢者保护 / 单人上限）；◆ 金黄 = 几何中点基线。';
   $('policyNote').textContent = d.policyNote;
 }
 
