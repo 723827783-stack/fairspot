@@ -72,7 +72,6 @@
     </div>
     <div class="modes" id="modes">
       <span class="mode on" data-m="driving">🚗 驾车</span>
-      <span class="mode" data-m="bicycling">🚲 骑行</span>
       <span class="mode" data-m="walking">🚶 步行</span>
     </div>
     <div class="chips">试试：
@@ -110,7 +109,7 @@
         ③ <b>分别算路</b>：对每个候选点，用 <b>路径规划</b>（/v3/direction）分别算从你、从 TA 出发的耗时。<br>
         ④ <b>公平度</b> = 100 × (1 − (最慢 − 最快) ⁄ 最慢)。所有人耗时一样 = 100；一人 10 分钟、一人 30 分钟 = 67。<br>
         ⑤ <b>排序</b>：公平度高的优先；同分时平均耗时更短的优先 → <b>第 1 名就是「最公平的见面点」</b>。<br>
-        ⑥ 加第三个人同理：公平度看三人的「最慢−最快」。换城市、换地址、换出行方式（驾车/骑行/步行）都能算；全部实时调用高德，纯前端直接计算、无需后端。
+        ⑥ 加第三个人同理：公平度看三人的「最慢−最快」。换城市、换地址、换出行方式（驾车/步行）都能算；全部实时调用高德，纯前端直接计算、无需后端。
         </div>
       </details>
       <div class="row" style="margin-top:10px"><button class="ghost" id="share">🔗 复制这个结果的链接</button><button class="ghost" id="print">🖨 打印 / 存 PDF</button></div>
@@ -163,7 +162,7 @@ async function amap(path, params) {
   throw lastErr || new Error('高德接口暂时不可用，请稍后再试');
 }
 
-const MODES = { driving: { path: '/v3/direction/driving', label: '驾车' }, bicycling: { path: '/v3/direction/bicycling', label: '骑行' }, walking: { path: '/v3/direction/walking', label: '步行' } };
+const MODES = { driving: { path: '/v3/direction/driving', label: '驾车' }, walking: { path: '/v3/direction/walking', label: '步行' } };
 // 候选「见面去处」的四个品类（高德 POI 类型码），每类取离质心最近的 2 个
 const CATS = [
   { kw: '咖啡', types: '050500', label: '咖啡厅' },
