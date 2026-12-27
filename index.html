@@ -106,11 +106,11 @@
       <details open><summary>它是怎么算出来的？</summary>
         <div class="small" style="margin-top:8px;line-height:1.9">
         ① <b>地理编码</b>：把两个地址变成坐标（高德 /v3/geocode/geo）。<br>
-        ② <b>找候选</b>：取两地坐标的质心，用 <b>POI 周边搜索</b>（/v3/place/around）找 1.5 公里内的「咖啡 | 公园 | 餐厅 | 商场」，取最近的 8 个。<br>
+        ② <b>找候选</b>：取所有人坐标的<b>质心</b>，用 <b>POI 周边搜索</b>（/v3/place/around）按类型码分别找 2 公里内的<b>咖啡厅、公园、餐厅、商场</b>，每类取最近 2 个、过滤住宅类，最多 8 个候选去处。<br>
         ③ <b>分别算路</b>：对每个候选点，用 <b>路径规划</b>（/v3/direction）分别算从你、从 TA 出发的耗时。<br>
-        ④ <b>公平度</b> = 100 × (1 − (最慢 − 最快) ⁄ 最慢)。两人一模一样快 = 100；一人 10 分钟一人 30 分钟 = 67。<br>
+        ④ <b>公平度</b> = 100 × (1 − (最慢 − 最快) ⁄ 最慢)。所有人耗时一样 = 100；一人 10 分钟、一人 30 分钟 = 67。<br>
         ⑤ <b>排序</b>：公平度高的优先；同分时平均耗时更短的优先 → <b>第 1 名就是「最公平的见面点」</b>。<br>
-        ⑥ 加第三个人同理：公平度看三人的「最慢−最快」。换城市、换地址、换出行方式都能算；全部实时调用高德。
+        ⑥ 加第三个人同理：公平度看三人的「最慢−最快」。换城市、换地址、换出行方式（驾车/骑行/步行）都能算；全部实时调用高德，纯前端直接计算、无需后端。
         </div>
       </details>
       <div class="row" style="margin-top:10px"><button class="ghost" id="share">🔗 复制这个结果的链接</button><button class="ghost" id="print">🖨 打印 / 存 PDF</button></div>
@@ -119,7 +119,7 @@
 
   <footer>
     各让一步 · FairSpot — 高德开放平台「高德探图者大赛」V2 · 形式 B。<br>
-    数据：高德 Web 服务 API（地理编码 / POI 周边搜索 / 路径规划 / 静态地图）；key 仅在服务端，不在前端出现。<br>
+    数据：高德 Web 服务 API（地理编码 / POI 周边搜索 / 路径规划 / 静态地图）。本页为大赛演示用的<b>纯前端版</b>（高德 Web 服务 key 随页面公开）；另提供后端代理版，key 仅存于服务端。<br>
     公平度只算「路上花的时间对等」，不含预算/口味/关系等私人因素。仅供参考。
   </footer>
 </div>
@@ -131,48 +131,99 @@ const $all = (sel) => [...document.querySelectorAll(sel)];
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const N = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const cache = new Map();
+let lastCallAt = 0, apiCalls = 0;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// 浏览器直连高德 REST：自己控速（约 2 次/秒）+ 对 CUQPS 限流自动退避重试
 async function amap(path, params) {
-  const ck = path + '?' + JSON.stringify(params);
+  const q = new URLSearchParams();
+  Object.keys(params).forEach((k) => q.set(k, params[k]));
+  q.set('key', AMAP_KEY);
+  const ck = path + '?' + q.toString();
   if (cache.has(ck)) return cache.get(ck);
-  const q = new URLSearchParams(); Object.keys(params).forEach((k) => q.set(k, params[k])); q.set('key', AMAP_KEY);
-  const r = await fetch('https://restapi.amap.com' + path + '?' + q.toString());
-  const d = await r.json();
-  if (d.status !== '1') throw new Error(d.info || '高德接口错误 ' + d.infocode);
-  cache.set(ck, d);
-  return d;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const wait = 520 - (Date.now() - lastCallAt);
+    if (wait > 0) await sleep(wait);
+    lastCallAt = Date.now();
+    apiCalls++;
+    try {
+      const r = await fetch('https://restapi.amap.com' + path + '?' + q.toString(), { signal: AbortSignal.timeout(15000) });
+      const d = await r.json();
+      if (d.status === '1') { cache.set(ck, d); return d; }
+      lastErr = new Error(d.info || ('高德接口错误 ' + d.infocode));
+      if (String(d.infocode) === '10019' || /CUQPS|QPS|LIMIT|EXCEED/i.test(String(d.info))) { await sleep(1100 + attempt * 500); continue; }
+      throw lastErr;
+    } catch (e) {
+      if (e && e.message && /未设置|INVALID|USERKEY|INVALID_USER|SERVICE_NOT_AVAILABLE/i.test(e.message)) throw e;
+      lastErr = e;
+      await sleep(900 + attempt * 450);
+    }
+  }
+  throw lastErr || new Error('高德接口暂时不可用，请稍后再试');
 }
+
 const MODES = { driving: { path: '/v3/direction/driving', label: '驾车' }, bicycling: { path: '/v3/direction/bicycling', label: '骑行' }, walking: { path: '/v3/direction/walking', label: '步行' } };
+// 候选「见面去处」的四个品类（高德 POI 类型码），每类取离质心最近的 2 个
+const CATS = [
+  { kw: '咖啡', types: '050500', label: '咖啡厅' },
+  { kw: '公园', types: '110101', label: '公园' },
+  { kw: '餐厅', types: '050100', label: '餐厅' },
+  { kw: '商场', types: '060100', label: '商场' },
+];
+const BAD_POI = /住宅|小区|公寓|宿舍|停车场|充电站|加油站|出入口|公交站|地铁站|公共厕所/;
 
 async function meetStatic(addresses, mode, k) {
-  const t0 = Date.now(); let calls = 0;
+  const t0 = Date.now(); const call0 = apiCalls;
+  const K = Math.max(4, Math.min(10, Number(k) || 8));
   const people = [];
   for (const a of addresses) {
-    const g = await amap('/v3/geocode/geo', { address: a }); calls++;
+    const g = await amap('/v3/geocode/geo', { address: a });
     if (!g.geocodes || !g.geocodes.length) throw new Error('高德找不到这个地址：「' + a + '」');
     const gc = g.geocodes[0]; const [lng, lat] = gc.location.split(',').map(Number);
     people.push({ address: a, formatted: gc.formatted_address || a, city: gc.city || '', lng, lat });
   }
   const cLng = people.reduce((s, p) => s + p.lng, 0) / people.length;
   const cLat = people.reduce((s, p) => s + p.lat, 0) / people.length;
-  const ar = await amap('/v3/place/around', { location: cLng.toFixed(6) + ',' + cLat.toFixed(6), keywords: '咖啡|公园|餐厅|商场', radius: 1500, offset: 25, page: 1 }); calls++;
-  let pois = (ar.pois || []).filter((p) => p.location).map((p) => {
-    const [lng, lat] = String(p.location).split(',').map(Number);
-    return { name: p.name, type: (p.type || '').split(';').slice(-1)[0], address: (typeof p.address === 'string' ? p.address : ''), lng, lat, distMid: N(p.distance) };
-  });
-  pois.sort((a, b) => a.distMid - b.distMid);
-  const picked = pois.slice(0, Math.max(3, Math.min(12, Number(k) || 8)));
+  const center = cLng.toFixed(6) + ',' + cLat.toFixed(6);
+
+  // ① 分品类找候选去处（每个品类一次 around 请求）
+  const pools = [], seen = new Set();
+  let totalPois = 0;
+  for (const cat of CATS) {
+    const ar = await amap('/v3/place/around', { location: center, types: cat.types, radius: 2000, offset: 12, page: 1 });
+    const list = (ar.pois || []).map((p) => ({
+      name: p.name, type: (p.type || '').split(';').slice(-1)[0], cat: cat.label,
+      address: (typeof p.address === 'string' ? p.address : ''), lng: Number(String(p.location || '').split(',')[0]), lat: Number(String(p.location || '').split(',')[1]),
+      distMid: N(p.distance), rating: p.biz_ext && p.biz_ext.rating ? p.biz_ext.rating : null,
+    })).filter((p) => Number.isFinite(p.lng) && Number.isFinite(p.lat) && !BAD_POI.test(p.type) && p.name);
+    totalPois += list.length;
+    pools.push(list);
+  }
+  // ② 每个品类取最近的 2 个 → 去重 → 补足到 K 个
+  let picked = [], rest = [];
+  for (const list of pools) {
+    list.slice(0, 2).forEach((p) => { const key = p.name + '@' + p.lng.toFixed(4) + ',' + p.lat.toFixed(4); if (!seen.has(key)) { seen.add(key); picked.push(p); } });
+    rest = rest.concat(list.slice(2));
+  }
+  rest.sort((a, b) => a.distMid - b.distMid);
+  for (const p of rest) { if (picked.length >= K) break; const key = p.name + '@' + p.lng.toFixed(4) + ',' + p.lat.toFixed(4); if (!seen.has(key)) { seen.add(key); picked.push(p); } }
+  picked = picked.slice(0, K);
+
+  // ③ 对每个候选人 × 每个人，分别算路
   const path = MODES[mode].path, cand = [];
   for (const c of picked) {
     const dl = c.lng.toFixed(6) + ',' + c.lat.toFixed(6), times = []; let ok = true;
     for (const p of people) {
-      let d;
-      try { d = await amap(path, { origin: p.lng.toFixed(6) + ',' + p.lat.toFixed(6), destination: dl, extensions: 'base' }); calls++; } catch (e) { ok = false; break; }
-      const pp = d.route && d.route.paths && d.route.paths[0];
-      if (!pp) { ok = false; break; }
-      times.push(N(pp.duration));
+      try {
+        const d = await amap(path, { origin: p.lng.toFixed(6) + ',' + p.lat.toFixed(6), destination: dl, extensions: 'base' });
+        const pp = d.route && d.route.paths && d.route.paths[0];
+        if (!pp) { ok = false; break; }
+        times.push(N(pp.duration));
+      } catch (e) { ok = false; break; }
     }
     if (!ok) continue;
-    const mn = Math.min(...times), mx = Math.max(...times), avg = Math.round(times.reduce((a, b) => a + b, 0) / times.length);
+    const mn = Math.min(...times), mx = Math.max(...times), avg = times.reduce((a, b) => a + b, 0) / times.length;
     cand.push({ ...c, times: times.map((t) => Math.round(t / 60)), timesSec: times, avgMin: Math.round(avg / 60), maxMin: Math.round(mx / 60), diffMin: Math.round((mx - mn) / 60), fairness: mx ? Math.round(100 * (1 - (mx - mn) / mx)) : 100 });
   }
   if (!cand.length) throw new Error('附近的候选点都算不出路线，换个地址或换一种出行方式试试');
@@ -182,7 +233,7 @@ async function meetStatic(addresses, mode, k) {
   const straight = people.length === 2 ? Math.round(haversine(people[0], people[1])) : null;
   const verdict = '选了「' + w.name + '」：' + timesTxt + '，相差 ' + w.diffMin + ' 分钟，公平度 ' + w.fairness + '/100。';
   return { ok: true, mode, modeLabel: MODES[mode].label, people, centroid: { lng: cLng, lat: cLat }, straightMeters: straight,
-    evaluated: cand.length, candidateCount: pois.length, winner: w, candidates: cand, verdict, calls, elapsedMs: Date.now() - t0 };
+    evaluated: cand.length, candidateCount: picked.length, totalPois, winner: w, candidates: cand, verdict, calls: apiCalls - call0, elapsedMs: Date.now() - t0 };
 }
 function haversine(a, b) { const R = 6371000, dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180; const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) * Math.sin(dLng / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(s)); }
 
@@ -195,10 +246,10 @@ async function run() {
   const a = $('a').value.trim(), b = $('b').value.trim(), c = $('c').value.trim();
   if (!a || !b) { setStatus('先把两个地址都填上（比如 武林路 / 江南大道）'); return; }
   $('go').disabled = true;
-  setStatus('<span class="spinner"></span>正在给你们算公平点…（浏览器直接调用高德接口，约 5–15 秒）');
+  setStatus('<span class="spinner"></span>正在给你们算公平点…（浏览器直连高德接口：约 15–40 秒）');
   try {
     const d = await meetStatic(c ? [a, b, c] : [a, b], mode, 8);
-    data = d; render(d); setStatus('');
+    data = d; window.__fs = d; render(d); setStatus('');
     const q = new URLSearchParams(); q.append('a', a); q.append('a', b); if (c) q.append('a', c); q.set('mode', mode);
     history.replaceState(null, '', '?' + q.toString());
     window.scrollTo({ top: $('out').offsetTop - 10, behavior: 'smooth' });
@@ -216,9 +267,9 @@ function render(d) {
   const maxT = Math.max(...w.times, 1);
   $('bars').innerHTML = d.people.map((p, i) => '<div class="bar"><div class="lab"><span>' + (i === 0 ? '你' : i === 1 ? 'TA' : '第' + (i + 1) + '人') + ' → ' + esc(w.name) + '</span><b>' + w.times[i] + ' 分钟</b></div><div class="t"><i style="width:' + Math.max(6, w.times[i] / maxT * 100) + '%;background:' + COLORS[i % 3] + '"></i></div></div>').join('');
   $('verdict').textContent = d.verdict;
-  const mp = ['key=' + AMAP_KEY, 'location=' + d.centroid.lng.toFixed(6) + ',' + d.centroid.lat.toFixed(6), 'zoom=' + zoomFor(d), 'size=640*380'];
+  const mp = ['key=' + AMAP_KEY, 'location=' + d.centroid.lng.toFixed(6) + ',' + d.centroid.lat.toFixed(6), 'zoom=' + zoomFor(d), 'size=1024*440'];
   const cols = ['0x3B82F6', '0xF472B6', '0xA78BFA'], lets = ['A', 'B', 'C'];
-  const markers = d.people.map((p, i) => 'mid,' + cols[i % 3] + ',' + lets[i % 3] + ':' + p.lng + ',' + p.lat).join('|') + '|large,0x10B981,★:' + w.lng + ',' + w.lat;
+  const markers = d.people.map((p, i) => 'mid,' + cols[i % 3] + ',' + lets[i % 3] + ':' + p.lng + ',' + p.lat).join('|') + '|large,0x10B981,W:' + w.lng + ',' + w.lat;
   mp.push('markers=' + markers);
   $('mapimg').src = 'https://restapi.amap.com/v3/staticmap?' + mp.join('&');
   $('mapimg').alt = '公平点地图：' + w.name;
